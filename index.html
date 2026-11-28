@@ -1,0 +1,1246 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';">
+    <title>Excel・CSV結合クレンザー</title>
+    <!-- SheetJS (Excelパース・書き出し用 - ローカル同梱) -->
+    <script src="vendor/xlsx.full.min.js"></script>
+
+    <style>
+        :root {
+            /* 第18条 トークン仕様（プロジェクト統計ツール準拠） */
+            --bg-app: #09090b;             /* アプリケーション全体背景（漆黒 Zinc-950） */
+            --bg-card: #121215;            /* カード・パネル・モーダル背景 */
+            --bg-card-hover: #18181c;      /* カード・ボタンホバー時背景 */
+            --bg-inset: #050506;           /* テーブルヘッダー・入力欄・ドロップゾーン背景 */
+            --border-color: #27272a;       /* 標準ボーダー（Zinc-800） */
+            --border-color-hover: #3f3f46; /* ホバー・フォーカス時ボーダー（Zinc-700） */
+            --text-primary: #f4f4f5;       /* 主見出し・メインテキスト（Zinc-100） */
+            --text-secondary: #a1a1aa;     /* 本文・表データ・サブテキスト（Zinc-400） */
+            --text-muted: #71717a;         /* プレースホルダー・単位・メタ情報（Zinc-500） */
+            --accent-blue: #3b82f6;        /* アクティブ・リンク・プライマリボタン */
+            --accent-emerald: #10b981;     /* 成功・Excelエクスポート強調 */
+            --accent-amber: #f59e0b;       /* 警告・注意指標 */
+            --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Fira Code', Consolas, ui-monospace, monospace;
+
+            /* 共通エイリアス */
+            --text-light: var(--text-muted);
+            --primary: #2563eb;
+        }
+
+        * {
+            box-sizing: border-box;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+
+        body {
+            font-family: var(--font-sans);
+            background-color: var(--bg-app);
+            color: var(--text-primary);
+            max-width: 860px;
+            margin: 0 auto;
+            padding: 48px 20px;
+            line-height: 1.6;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        .logo-area {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--bg-card);
+            color: var(--accent-emerald);
+            padding: 8px 18px;
+            border-radius: 99px;
+            font-weight: 700;
+            font-size: 0.95rem;
+            margin-bottom: 16px;
+            border: 1px solid var(--border-color);
+        }
+
+        .logo-area svg {
+            margin-right: 8px;
+        }
+
+        h1 {
+            font-size: 1.75rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            margin: 0 0 10px 0;
+            letter-spacing: -0.025em;
+        }
+
+        .subtitle {
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+            margin: 0;
+        }
+
+        .security-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(16, 185, 129, 0.08);
+            color: var(--accent-emerald);
+            font-size: 0.75rem;
+            font-weight: 500;
+            padding: 6px 14px;
+            border-radius: 99px;
+            margin-top: 14px;
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        .security-badge svg {
+            margin-right: 6px;
+            flex-shrink: 0;
+        }
+
+        /* レイアウト */
+        .workspace {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 20px;
+        }
+
+        @media (min-width: 768px) {
+            .workspace {
+                grid-template-columns: 1.15fr 1fr;
+            }
+            .full-width {
+                grid-column: span 2;
+            }
+        }
+
+        /* パネル（第18条 カード仕様: 背景 #121215、枠線 1px solid #27272a、角丸 8px、余白 20px） */
+        .panel {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 20px;
+            transition: border-color 0.15s ease;
+        }
+
+        .panel:hover {
+            border-color: var(--border-color-hover);
+        }
+
+        .panel-title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-top: 0;
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 12px;
+        }
+
+        /* ファイルアップローダー */
+        .drop-zone {
+            border: 1px dashed var(--border-color);
+            background: var(--bg-inset);
+            border-radius: 6px;
+            padding: 28px 16px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .drop-zone:hover, .drop-zone.dragover {
+            border-color: var(--accent-blue);
+            background: rgba(59, 130, 246, 0.05);
+        }
+
+        .drop-zone p {
+            margin: 8px 0 0 0;
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: var(--text-primary);
+        }
+
+        .drop-zone span {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        /* アップロード済みファイルリスト */
+        .file-list {
+            margin-top: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 180px;
+            overflow-y: auto;
+        }
+
+        .file-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--bg-inset);
+            border: 1px solid var(--border-color);
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+        }
+
+        .file-item-info {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            overflow: hidden;
+        }
+
+        .file-item-details {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .file-item-main {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            overflow: hidden;
+        }
+
+        .file-item-name {
+            font-family: var(--font-sans);
+            font-weight: 500;
+            color: var(--text-primary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .file-item-rows {
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            flex-shrink: 0;
+        }
+
+        .file-item-sheet {
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            color: var(--accent-emerald);
+            margin-top: 2px;
+        }
+
+        .btn-remove {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 4px;
+            border-radius: 4px;
+            transition: color 0.15s ease;
+        }
+
+        .btn-remove:hover {
+            color: #ef4444;
+        }
+
+        /* クレンジングオプション */
+        .option-group {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .option-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            cursor: pointer;
+            user-select: none;
+            padding: 4px 0;
+        }
+
+        .option-checkbox-wrapper {
+            margin-top: 2px;
+        }
+
+        /* トグルスイッチスタイル */
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 36px;
+            height: 20px;
+            flex-shrink: 0;
+        }
+
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: var(--border-color);
+            transition: .2s;
+            border-radius: 34px;
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 14px;
+            width: 14px;
+            left: 3px;
+            bottom: 3px;
+            background-color: var(--text-primary);
+            transition: .2s;
+            border-radius: 50%;
+        }
+
+        input:checked + .slider {
+            background-color: var(--accent-blue);
+        }
+
+        input:checked + .slider:before {
+            transform: translateX(16px);
+        }
+
+        .option-text {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .option-label {
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--text-primary);
+        }
+
+        .option-desc {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        /* アクションエリア */
+        .action-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 20px;
+        }
+
+        /* 第18条 ボタン仕様: 角丸 6px、余白 8px 16px、フォント 0.875rem */
+        .btn {
+            width: 100%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 10px 18px;
+            font-size: 0.875rem;
+            font-weight: 600;
+            border-radius: 6px;
+            cursor: pointer;
+            border: 1px solid transparent;
+            transition: all 0.15s ease;
+            gap: 8px;
+        }
+
+        .btn-primary {
+            background: #2563eb;
+            color: #ffffff;
+            border-color: #3b82f6;
+        }
+
+        .btn-primary:hover {
+            background: #1d4ed8;
+        }
+
+        .btn-primary:disabled {
+            background: var(--bg-card-hover);
+            border-color: var(--border-color);
+            color: var(--text-muted);
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        /* プレビューエリア */
+        .preview-panel {
+            display: none;
+            animation: fadeIn 0.2s forwards ease-out;
+        }
+
+        .preview-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .preview-info {
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+        }
+
+        .export-buttons {
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn-export {
+            padding: 6px 14px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            border-radius: 6px;
+            cursor: pointer;
+            border: 1px solid var(--border-color);
+            background: var(--bg-inset);
+            color: var(--text-primary);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.15s ease;
+        }
+
+        .btn-export:hover {
+            background: var(--bg-card-hover);
+            border-color: var(--border-color-hover);
+        }
+
+        .btn-export-excel {
+            background: rgba(16, 185, 129, 0.1);
+            color: #34d399;
+            border-color: rgba(16, 185, 129, 0.3);
+        }
+
+        .btn-export-excel:hover {
+            background: rgba(16, 185, 129, 0.2);
+            color: #ffffff;
+            border-color: var(--accent-emerald);
+        }
+
+        /* 第18条 テーブル仕様: 外枠 1px solid #27272a、角丸 8px */
+        .table-scroll {
+            max-height: 360px;
+            overflow: auto;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            background: var(--bg-inset);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.8rem;
+        }
+
+        /* 第18条 th 仕様: 背景 #050506、文字 #71717a、0.75rem、uppercase、letter-spacing 0.05em */
+        th {
+            position: sticky;
+            top: 0;
+            background: var(--bg-inset);
+            color: var(--text-muted);
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border-color);
+            text-align: left;
+            white-space: nowrap;
+            z-index: 1;
+        }
+
+        td {
+            padding: 8px 14px;
+            border-bottom: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            font-family: var(--font-mono);
+            white-space: nowrap;
+            max-width: 240px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        tr:hover {
+            background: var(--bg-card-hover);
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* 画面内通知（トースト/インラインバナー） */
+        .notification-area {
+            display: none;
+            margin-bottom: 24px;
+            padding: 12px 16px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            line-height: 1.5;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            animation: fadeIn 0.2s forwards ease-out;
+        }
+
+        .notification-error {
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #fca5a5;
+        }
+
+        .notification-warning {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            color: #fcd34d;
+        }
+
+        .notification-content {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            flex: 1;
+            white-space: pre-line;
+        }
+
+        .notification-content svg {
+            flex-shrink: 0;
+            margin-top: 2px;
+        }
+
+        .notification-close {
+            background: none;
+            border: none;
+            color: inherit;
+            cursor: pointer;
+            padding: 2px 4px;
+            border-radius: 4px;
+            opacity: 0.7;
+            transition: opacity 0.15s ease;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .notification-close:hover {
+            opacity: 1;
+        }
+
+        /* フッター */
+        .app-footer {
+            margin-top: 60px;
+            padding-top: 24px;
+            border-top: 1px solid var(--border-color);
+            text-align: center;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            line-height: 1.8;
+        }
+
+        .app-footer a {
+            color: var(--text-secondary);
+            text-decoration: underline;
+        }
+
+        .app-footer a:hover {
+            color: var(--text-primary);
+        }
+
+        .footer-disclaimer {
+            margin-bottom: 8px;
+            color: var(--text-muted);
+        }
+
+        .footer-copyright {
+            margin: 0;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-area">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"></path><path d="M8 12h8"></path><path d="M12 8v8"></path></svg>
+            <span>Excel・CSV結合クレンザー</span>
+        </div>
+        <h1>Excel・CSV結合クレンザー</h1>
+        <p class="subtitle">バラバラのExcelやCSVファイルを1つに結合し、表記揺れをクレンジングします</p>
+        <div>
+            <div class="security-badge">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                ファイルの内容は外部に送信されません。処理はすべてお使いのブラウザ内で行われます。
+            </div>
+        </div>
+    </header>
+
+    <!-- 画面内通知領域 -->
+    <div id="notification-area" class="notification-area" role="alert" style="display:none;">
+        <div class="notification-content">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <span id="notification-message"></span>
+        </div>
+        <button class="notification-close" id="btn-notification-close" aria-label="閉じる">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+    </div>
+
+    <div class="workspace">
+        
+        <!-- 左パネル: ファイルアップロード -->
+        <div class="panel">
+            <h3 class="panel-title">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                1. ファイルを追加
+            </h3>
+            
+            <div class="drop-zone" id="drop-zone">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-light)"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                <p>ファイルをドラッグ＆ドロップ</p>
+                <span>複数選択可 (.xlsx / .xls / .csv・複数シートは先頭のみ)</span>
+                <input type="file" id="file-input" accept=".csv, .xlsx, .xls" multiple style="display:none">
+            </div>
+
+            <div class="file-list" id="file-list">
+                <!-- アップロードされたファイルが並びます -->
+            </div>
+        </div>
+
+        <!-- 右パネル: クレンジング設定 -->
+        <div class="panel">
+            <h3 class="panel-title">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                2. クレンジング＆結合設定
+            </h3>
+
+            <div class="option-group">
+                <!-- オプション1: 法人表記統一 -->
+                <label class="option-item">
+                    <div class="option-checkbox-wrapper">
+                        <span class="switch">
+                            <input type="checkbox" id="opt-corp" checked>
+                            <span class="slider"></span>
+                        </span>
+                    </div>
+                    <div class="option-text">
+                        <span class="option-label">法人表記を統一する</span>
+                        <span class="option-desc">「(株)」「（株）」などを「株式会社」にスマート変換</span>
+                    </div>
+                </label>
+
+                <!-- オプション2: スペースクレンジング -->
+                <label class="option-item">
+                    <div class="option-checkbox-wrapper">
+                        <span class="switch">
+                            <input type="checkbox" id="opt-space-trim" checked>
+                            <span class="slider"></span>
+                        </span>
+                    </div>
+                    <div class="option-text">
+                        <span class="option-label">スペースの揺れを整理する</span>
+                        <span class="option-desc">前後の余白を削除し、全角スペースを半角に変換</span>
+                    </div>
+                </label>
+
+                <!-- オプション3: スペース一括除去 -->
+                <label class="option-item">
+                    <div class="option-checkbox-wrapper">
+                        <span class="switch">
+                            <input type="checkbox" id="opt-space-remove">
+                            <span class="slider"></span>
+                        </span>
+                    </div>
+                    <div class="option-text">
+                        <span class="option-label">スペースをすべて消去する</span>
+                        <span class="option-desc">「山田 太郎」を「山田太郎」に（ON でスペース整理はオフになります）</span>
+                    </div>
+                </label>
+
+                <!-- オプション4: 全角半角統一 -->
+                <label class="option-item">
+                    <div class="option-checkbox-wrapper">
+                        <span class="switch">
+                            <input type="checkbox" id="opt-zenhan" checked>
+                            <span class="slider"></span>
+                        </span>
+                    </div>
+                    <div class="option-text">
+                        <span class="option-label">英数字・ハイフンを半角に統一</span>
+                        <span class="option-desc">全角の「１２３」や「－」を半角「123」「-」に変換</span>
+                    </div>
+                </label>
+            </div>
+
+            <div class="action-panel">
+                <button class="btn btn-primary" id="btn-run" disabled>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"></path><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                    結合＆クレンジング実行
+                </button>
+            </div>
+        </div>
+
+        <!-- 下パネル: プレビュー＆エクスポート (結合成功時に出現) -->
+        <div class="panel full-width preview-panel" id="preview-panel">
+            <div class="preview-header-row">
+                <div class="preview-info" id="preview-info">
+                    結合プレビュー (計 0 行のデータ)
+                </div>
+                <div class="export-buttons">
+                    <button class="btn-export" id="btn-export-csv">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                        CSVで保存
+                    </button>
+                    <button class="btn-export btn-export-excel" id="btn-export-xlsx">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                        Excel (.xlsx) で保存
+                    </button>
+                </div>
+            </div>
+
+            <div class="table-scroll">
+                <table id="preview-table">
+                    <!-- JSで描画 -->
+                </table>
+            </div>
+        </div>
+
+    </div>
+
+    <footer class="app-footer">
+        <div>
+            <p class="footer-disclaimer">【免責事項】本ツールは無保証で提供されます（MIT License）。Microsoft Excel は Microsoft Corporation の商標です。本ツールは Microsoft とは関係のない非公式ツールです。</p>
+            <p class="footer-copyright">
+                © 2026 Zero Dev (tk030) ·
+                <a href="https://github.com/tk030-lotto/data-merger-cleaner/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a> ·
+                <a href="https://zero-dev.jp/" target="_blank" rel="noopener noreferrer">Zero Dev</a>
+            </p>
+        </div>
+    </footer>
+
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const fileListContainer = document.getElementById('file-list');
+        const btnRun = document.getElementById('btn-run');
+        
+        let loadedFiles = []; // 各ファイルの解析データ { name: string, headers: [], data: [[]] }
+
+        // 画面内通知表示
+        function showNotification(message, type = 'error') {
+            const area = document.getElementById('notification-area');
+            const msgEl = document.getElementById('notification-message');
+            if (!area || !msgEl) return;
+            msgEl.textContent = message;
+            area.className = `notification-area ${type === 'warning' ? 'notification-warning' : 'notification-error'}`;
+            area.style.display = 'flex';
+            area.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function renderBatchNotifications(notices) {
+            if (!notices || notices.length === 0) return;
+            const hasError = notices.some(n => n.type === 'error');
+            const combinedMessage = notices.map(n => n.message).join('\n');
+            showNotification(combinedMessage, hasError ? 'error' : 'warning');
+        }
+
+        function hideNotification() {
+            const area = document.getElementById('notification-area');
+            if (area) area.style.display = 'none';
+        }
+
+        function clearPreview() {
+            mergedHeaders = [];
+            mergedRows = [];
+            const table = document.getElementById('preview-table');
+            if (table) table.innerHTML = "";
+            const info = document.getElementById('preview-info');
+            if (info) info.textContent = "結合プレビュー (計 0 行のデータ)";
+            const panel = document.getElementById('preview-panel');
+            if (panel) panel.style.display = 'none';
+        }
+
+        function handleOptionChange(changedId) {
+            const optTrim = document.getElementById('opt-space-trim');
+            const optRemove = document.getElementById('opt-space-remove');
+            if (changedId === 'opt-space-remove' && optRemove && optRemove.checked && optTrim) {
+                optTrim.checked = false;
+            } else if (changedId === 'opt-space-trim' && optTrim && optTrim.checked && optRemove) {
+                optRemove.checked = false;
+            }
+            clearPreview();
+        }
+
+        // ドラッグ＆ドロップ
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, e => {
+                e.preventDefault();
+                dropZone.classList.add('dragover');
+            }, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, e => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+            }, false);
+        });
+
+        dropZone.addEventListener('drop', e => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            handleFiles(files);
+        });
+
+        function handleFileSelect(e) {
+            const files = e.target.files;
+            if (files && files.length > 0) {
+                handleFiles(files);
+            }
+            e.target.value = '';
+        }
+
+        // 複数ファイルの読み込みとデータパース
+        function handleFiles(files) {
+            hideNotification();
+            const batchNotices = [];
+            const addNotice = (message, type) => {
+                batchNotices.push({ message, type });
+                renderBatchNotifications(batchNotices);
+            };
+
+            Array.from(files).forEach(file => {
+                const extension = file.name.split('.').pop().toLowerCase();
+                if (['csv', 'xlsx', 'xls'].indexOf(extension) === -1) {
+                    addNotice(`${file.name} は対象外のファイル形式です (.csv, .xlsx, .xls のみ対応)。`, 'error');
+                    return;
+                }
+
+                const reader = new FileReader();
+                reader.onerror = function() {
+                    console.error(reader.error);
+                    addNotice(`${file.name} の読み取り中にエラーが発生しました（ファイルのアクセス権限や存在を確認して再度お試しください）。`, 'error');
+                };
+                reader.onload = function(e) {
+                    const data = new Uint8Array(e.target.result);
+                    let workbook;
+                    
+                    try {
+                        if (extension === 'csv') {
+                            // CSVの場合は文字コード判定（簡易判定）
+                            let decodedText = "";
+                            try {
+                                const decoderUtf8 = new TextDecoder('utf-8', { fatal: true });
+                                decodedText = decoderUtf8.decode(data);
+                            } catch {
+                                const decoderSjis = new TextDecoder('shift-jis');
+                                decodedText = decoderSjis.decode(data);
+                            }
+                            // M-2: CSV は XLSX.read(text, {type:'string', raw:true}) で文字列のまま読む
+                            workbook = XLSX.read(decodedText, { type: 'string', raw: true });
+                        } else {
+                            // M-2: Excel は cellDates:true で読む
+                            workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                        }
+
+                        // M-7: 先頭シートのみ取り込む（複数シート時は件数を記録）
+                        const firstSheetName = workbook.SheetNames[0];
+                        const totalSheets = workbook.SheetNames.length;
+                        const otherSheetsCount = totalSheets - 1;
+                        const worksheet = workbook.Sheets[firstSheetName];
+
+                        // M-2: 2次元配列として取得 (raw: true で元の型を保持)
+                        const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: true, defval: "" });
+
+                        // データ行なし、または空セルのみのファイルを検出
+                        const hasNoData = jsonData.length === 0 || (jsonData.length === 1 && jsonData[0].every(val => val === null || val === undefined || String(val).trim() === ''));
+                        if (hasNoData) {
+                            addNotice(`${file.name} 内に有効なデータが見つかりませんでした。データ行を追加してから再度お試しください。`, 'warning');
+                            return;
+                        }
+
+                        // M-4: 最大列数を計算
+                        let maxCols = 0;
+                        jsonData.forEach(row => {
+                            if (Array.isArray(row) && row.length > maxCols) {
+                                maxCols = row.length;
+                            }
+                        });
+
+                        const rawHeaders = Array.isArray(jsonData[0]) ? jsonData[0] : [];
+                        const fileHeaders = [];
+                        const headerCounts = {};
+                        const usedHeaders = new Set();
+
+                        // M-4: 見出しが空の列は「列N」（A列=1）、重複見出しは「見出し(2)」「見出し(3)」で重複を回避
+                        for (let col = 0; col < maxCols; col++) {
+                            let rawH = rawHeaders[col];
+                            let base = (rawH !== null && rawH !== undefined) ? String(rawH).trim() : "";
+                            if (base === "") {
+                                base = `列${col + 1}`;
+                            }
+                            let candidate = base;
+                            if (usedHeaders.has(candidate)) {
+                                let count = (headerCounts[base] || 1) + 1;
+                                candidate = `${base}(${count})`;
+                                while (usedHeaders.has(candidate)) {
+                                    count++;
+                                    candidate = `${base}(${count})`;
+                                }
+                                headerCounts[base] = count;
+                            } else {
+                                headerCounts[base] = 1;
+                            }
+                            usedHeaders.add(candidate);
+                            fileHeaders.push(candidate);
+                        }
+
+                        const rows = jsonData.slice(1);
+
+                        loadedFiles.push({
+                            name: file.name,
+                            sheetName: firstSheetName,
+                            otherSheetsCount: otherSheetsCount,
+                            headers: fileHeaders,
+                            data: rows
+                        });
+
+                        clearPreview();
+                        updateFileListUI();
+
+                    } catch (err) {
+                        console.error(err);
+                        // #10 / R1-4: エラー種別の出し分けと対処案内
+                        let reason = '解析できない形式またはファイル破損の可能性があります。Excel等で開けるか確認し、.xlsx または .csv 形式で保存し直してから再度お試しください';
+                        const errMsg = (err && err.message) ? err.message.toLowerCase() : '';
+                        if (errMsg.includes('password') || errMsg.includes('encrypted')) {
+                            reason = 'パスワードで保護されているか暗号化されているため読み込めません。パスワードを解除して保存し直してから再度追加してください';
+                        } else if (errMsg.includes('zip') || errMsg.includes('corrupt') || errMsg.includes('unsupported')) {
+                            reason = 'ファイル構造が破損しているか未対応の形式です。別のソフトで開き直し、.xlsx または .csv 形式で再保存してからお試しください';
+                        }
+                        addNotice(`${file.name} の読み込みに失敗しました（${reason}）。`, 'error');
+                    }
+                };
+
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        // 読み込んだファイルリストの表示更新 (M-6: XSS対策, M-7: シート情報表示)
+        function updateFileListUI() {
+            fileListContainer.innerHTML = "";
+            loadedFiles.forEach((file, index) => {
+                const item = document.createElement('div');
+                item.className = 'file-item';
+
+                // 左側コンテナ
+                const infoDiv = document.createElement('div');
+                infoDiv.className = 'file-item-info';
+
+                // アイコン
+                const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                iconSvg.setAttribute('width', '16');
+                iconSvg.setAttribute('height', '16');
+                iconSvg.setAttribute('viewBox', '0 0 24 24');
+                iconSvg.setAttribute('fill', 'none');
+                iconSvg.setAttribute('stroke', 'currentColor');
+                iconSvg.setAttribute('stroke-width', '2');
+                iconSvg.setAttribute('stroke-linecap', 'round');
+                iconSvg.setAttribute('stroke-linejoin', 'round');
+                iconSvg.style.color = 'var(--primary)';
+                iconSvg.innerHTML = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline>';
+
+                // 詳細ブロック
+                const detailsDiv = document.createElement('div');
+                detailsDiv.className = 'file-item-details';
+
+                const mainRow = document.createElement('div');
+                mainRow.className = 'file-item-main';
+
+                // M-6: textContent で挿入
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'file-item-name';
+                nameSpan.textContent = file.name;
+
+                const rowsSpan = document.createElement('span');
+                rowsSpan.className = 'file-item-rows';
+                rowsSpan.textContent = ` (${file.data.length}行)`;
+
+                mainRow.appendChild(nameSpan);
+                mainRow.appendChild(rowsSpan);
+
+                // M-7: シート情報表示
+                const sheetSpan = document.createElement('div');
+                sheetSpan.className = 'file-item-sheet';
+                let sheetText = `シート: ${file.sheetName}`;
+                if (file.otherSheetsCount > 0) {
+                    sheetText += `（先頭シートのみ取り込みます / ほか ${file.otherSheetsCount} 枚は対象外）`;
+                }
+                sheetSpan.textContent = sheetText;
+
+                detailsDiv.appendChild(mainRow);
+                detailsDiv.appendChild(sheetSpan);
+
+                infoDiv.appendChild(iconSvg);
+                infoDiv.appendChild(detailsDiv);
+
+                // 削除ボタン
+                const btnRemove = document.createElement('button');
+                btnRemove.className = 'btn-remove';
+                btnRemove.setAttribute('aria-label', '削除');
+                btnRemove.addEventListener('click', () => removeFile(index));
+                btnRemove.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+
+                item.appendChild(infoDiv);
+                item.appendChild(btnRemove);
+                fileListContainer.appendChild(item);
+            });
+
+            // 1ファイル以上ロードされていたらマージ可能
+            btnRun.disabled = loadedFiles.length === 0;
+        }
+
+        function removeFile(index) {
+            loadedFiles.splice(index, 1);
+            clearPreview();
+            updateFileListUI();
+        }
+
+        // 結合＆クレンジングされたグローバル結果データ
+        let mergedHeaders = [];
+        let mergedRows = [];
+
+        // 結合と表記揺れのクレンジング処理
+        function mergeAndClean() {
+            if (loadedFiles.length === 0) return;
+
+            btnRun.disabled = true;
+            try {
+                // 1. 全ファイルのユニークなヘッダーリストを作成（出現順を保持）
+                const seenHeaders = new Set();
+                mergedHeaders = [];
+                loadedFiles.forEach(file => {
+                    file.headers.forEach(h => {
+                        if (h && !seenHeaders.has(h)) {
+                            seenHeaders.add(h);
+                            mergedHeaders.push(h);
+                        }
+                    });
+                });
+
+                // クレンジングフラグの取得
+                const cleanCorp = document.getElementById('opt-corp').checked;
+                const cleanSpaceTrim = document.getElementById('opt-space-trim').checked;
+                const cleanSpaceRemove = document.getElementById('opt-space-remove').checked;
+                const cleanZenHan = document.getElementById('opt-zenhan').checked;
+
+                mergedRows = [];
+
+                // 2. データをマージしながらクレンジング（M-2: 文字列型セルのみクレンジング）
+                loadedFiles.forEach(file => {
+                    const headerIndices = file.headers.map(h => mergedHeaders.indexOf(h));
+                    
+                    file.data.forEach(row => {
+                        const mergedRow = new Array(mergedHeaders.length).fill("");
+                        
+                        row.forEach((val, colIndex) => {
+                            const targetMergedIndex = headerIndices[colIndex];
+                            if (targetMergedIndex !== -1 && targetMergedIndex !== undefined) {
+                                // M-2: クレンジングは文字列型のセルだけに適用し、数値・日付・真偽値はそのまま保持
+                                if (typeof val === 'string') {
+                                    val = applyCleansing(val, {
+                                        cleanCorp,
+                                        cleanSpaceTrim,
+                                        cleanSpaceRemove,
+                                        cleanZenHan
+                                    });
+                                }
+                                mergedRow[targetMergedIndex] = val;
+                            }
+                        });
+                        
+                        mergedRows.push(mergedRow);
+                    });
+                });
+
+                displayPreview();
+            } finally {
+                btnRun.disabled = loadedFiles.length === 0;
+            }
+        }
+
+        // クレンジングロジック本体
+        function applyCleansing(str, opts) {
+            if (!str || typeof str !== 'string') return str;
+
+            // 1. 英数字・ハイフンの半角化 (M-3: 無意味な同一文字置換削除、長音・半角長音・〜は置換しない)
+            if (opts.cleanZenHan) {
+                // 全角英数字を半角に変換
+                str = str.replace(/[０-９Ａ-Ｚａ-ｚ]/g, function(s) {
+                    return String.fromCharCode(s.charCodeAt(0) - 0xFEE0);
+                });
+                // 全角ハイフン・ダッシュ類のみ半角マイナスに統一（長音「ー」U+30FC、半角長音U+FF70、「〜」は除外）
+                str = str.replace(/[\uFF0D\u2010-\u2015\u2212]/g, '-');
+            }
+
+            // 2. スペースクレンジング
+            if (opts.cleanSpaceRemove) {
+                // 全てのスペースを除去
+                str = str.replace(/[\s　]+/g, '');
+            } else if (opts.cleanSpaceTrim) {
+                // 全角スペースを半角にし、前後のスペースを削除
+                str = str.replace(/　/g, ' ');
+                str = str.trim();
+                // 連続するスペースを1つに
+                str = str.replace(/ +/g, ' ');
+            }
+
+            // 3. 法人表記の統一
+            if (opts.cleanCorp) {
+                // 株式会社 / (株) / （株）/ [株] などの表記揺れを「株式会社」に名寄せ
+                str = str.replace(/[\(（]株[\)）]/g, '株式会社');
+                str = str.replace(/\[株\]/g, '株式会社');
+                str = str.replace(/[\(（]有[\)）]/g, '有限会社');
+                str = str.replace(/\[有\]/g, '有限会社');
+                
+                // 二重の「株式会社株式会社」のようになってしまった場合を修復
+                str = str.replace(/株式会社株式会社/g, '株式会社');
+                str = str.replace(/有限会社有限会社/g, '有限会社');
+            }
+
+            return str;
+        }
+
+        // プレビュー表示
+        function displayPreview() {
+            const table = document.getElementById('preview-table');
+            table.innerHTML = "";
+
+            // ヘッダー
+            const headerRow = document.createElement('tr');
+            mergedHeaders.forEach(h => {
+                const th = document.createElement('th');
+                th.textContent = h;
+                headerRow.appendChild(th);
+            });
+            table.appendChild(headerRow);
+
+            // 先頭50行プレビュー
+            const previewLimit = Math.min(mergedRows.length, 50);
+            for (let i = 0; i < previewLimit; i++) {
+                const tr = document.createElement('tr');
+                mergedRows[i].forEach(cell => {
+                    const td = document.createElement('td');
+                    if (cell instanceof Date) {
+                        const y = cell.getFullYear();
+                        const m = String(cell.getMonth() + 1).padStart(2, '0');
+                        const d = String(cell.getDate()).padStart(2, '0');
+                        td.textContent = `${y}/${m}/${d}`;
+                    } else if (cell !== null && cell !== undefined) {
+                        td.textContent = String(cell);
+                    } else {
+                        td.textContent = "";
+                    }
+                    tr.appendChild(td);
+                });
+                table.appendChild(tr);
+            }
+
+            document.getElementById('preview-info').textContent = mergedRows.length > previewLimit
+                ? `結合プレビュー (計 ${mergedRows.length} 行のデータ / 先頭 ${previewLimit} 行を表示中・保存時は全件出力)`
+                : `結合プレビュー (計 ${mergedRows.length} 行のデータ)`;
+            document.getElementById('preview-panel').style.display = 'block';
+            
+            // スムーズスクロールで結果画面へ
+            document.getElementById('preview-panel').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        // M-2, M-5: データエクスポート (CSV / Excel)
+        function exportData(type) {
+            if (mergedRows.length === 0) return;
+
+            let url = null;
+            let anchor = null;
+            let appended = false;
+
+            try {
+                // SheetJS用のデータフォーマットに成形 (M-2: cellDates: true)
+                const dataToExport = [mergedHeaders, ...mergedRows];
+                const worksheet = XLSX.utils.aoa_to_sheet(dataToExport, { cellDates: true });
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Merged_Data");
+
+                if (type === 'xlsx') {
+                    // Excel出力 (従来どおり)
+                    XLSX.writeFile(workbook, "merged_output_cleaned.xlsx");
+                } else {
+                    // M-5: CSV出力 (UTF-8 BOM付き)
+                    const csvStr = XLSX.utils.sheet_to_csv(worksheet);
+                    const bom = new Uint8Array([0xEF, 0xBB, 0xBF]);
+                    const blob = new Blob([bom, csvStr], { type: 'text/csv;charset=utf-8;' });
+                    url = URL.createObjectURL(blob);
+                    anchor = document.createElement('a');
+                    anchor.href = url;
+                    anchor.download = "merged_output_cleaned.csv";
+                    document.body.appendChild(anchor);
+                    appended = true;
+                    anchor.click();
+                }
+            } catch (err) {
+                console.error(err);
+                const formatLabel = type === 'xlsx' ? 'Excel (.xlsx)' : 'CSV';
+                showNotification(`${formatLabel} ファイルの保存に失敗しました（データサイズや文字数制限が原因の可能性があります。別の形式での保存をお試しください）。`, 'error');
+            } finally {
+                if (appended && anchor) {
+                    document.body.removeChild(anchor);
+                }
+                if (url) {
+                    URL.revokeObjectURL(url);
+                }
+            }
+        }
+
+        // イベントリスナー登録（インラインイベント属性廃止）
+        (function initEventListeners() {
+            const btnNotificationClose = document.getElementById('btn-notification-close');
+            if (btnNotificationClose) {
+                btnNotificationClose.addEventListener('click', hideNotification);
+            }
+            if (dropZone && fileInput) {
+                dropZone.addEventListener('click', () => fileInput.click());
+                fileInput.addEventListener('change', handleFileSelect);
+            }
+            ['opt-corp', 'opt-space-trim', 'opt-space-remove', 'opt-zenhan'].forEach(optId => {
+                const optEl = document.getElementById(optId);
+                if (optEl) {
+                    optEl.addEventListener('change', () => handleOptionChange(optId));
+                }
+            });
+            if (btnRun) {
+                btnRun.addEventListener('click', mergeAndClean);
+            }
+            const btnExportCsv = document.getElementById('btn-export-csv');
+            if (btnExportCsv) {
+                btnExportCsv.addEventListener('click', () => exportData('csv'));
+            }
+            const btnExportXlsx = document.getElementById('btn-export-xlsx');
+            if (btnExportXlsx) {
+                btnExportXlsx.addEventListener('click', () => exportData('xlsx'));
+            }
+        })();
+    </script>
+</body>
+</html>
